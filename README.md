@@ -35,7 +35,7 @@ composer require vxm/yii2-mfa
             'class' => 'vxm\mfa\Behavior',
             'verifyUrl' => 'site/mfa-verify', // verify action, see bellow for setup it
             'maxAttempts' => 5, // optional, wrong otp limit per identity, then a new login is required (0 - unlimited)
-            'attemptsDuration' => 900, // optional, seconds the failed attempts counter is kept
+            'attemptsDuration' => 900, // optional, seconds each wrong otp is counted
         ]
     ],
 ]
@@ -43,6 +43,8 @@ composer require vxm/yii2-mfa
 
 An otp is accepted only when `getIsMfaEnabled()` of the identity returns `true`. Failed attempts are counted in the
 `cache` application component (see `cache` property), so the limit doesn't depend on the session.
+Use a cache with an atomic `add()` (memcached, redis, db), otherwise parallel requests can exceed the limit. If the cache
+is unavailable, no otp is accepted while `maxAttempts` is set.
 
 ### Identity implementing
 

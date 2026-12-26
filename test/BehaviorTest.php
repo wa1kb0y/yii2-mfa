@@ -145,4 +145,29 @@ class BehaviorTest extends TestCase
         $this->assertFalse(Yii::$app->user->validateOtpByIdentityLoggedIn('000000'));
         $this->assertNotNull(Yii::$app->user->getIdentityLoggedIn());
     }
+
+    public function testParallelRequestsDoNotExceedAttemptsLimit()
+    {
+        $this->mockApplication([
+            'components' => [
+                'cache' => 'yii\caching\ArrayCache',
+                'user' => ['as mfa' => ['maxAttempts' => 3, 'otp' => ParallelOtp::class]],
+            ],
+        ]);
+        Yii::$app->user->login(Identity::findIdentity('user1'));
+
+        $this->assertFalse(Yii::$app->user->validateOtpByIdentityLoggedIn('abcdef'));
+        $this->assertSame(3, Yii::$app->user->otp->validated);
+        $this->assertNull(Yii::$app->user->getIdentityLoggedIn());
+    }
+
+    public function testAttemptsAreNotLimitedByDefault()
+    {
+        Yii::$app->user->login(Identity::findIdentity('user1'));
+
+        for ($i = 0; $i < 10; $i++) {
+            $this->assertFalse(Yii::$app->user->validateOtpByIdentityLoggedIn('abcdef'));
+        }
+        $this->assertNotNull(Yii::$app->user->getIdentityLoggedIn());
+    }
 }

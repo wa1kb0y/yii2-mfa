@@ -113,13 +113,14 @@ class Behavior extends BaseBehavior
     public $maxAttempts = 0;
 
     /**
-     * @var int number of seconds the failed attempts counter is kept after the last failure.
+     * @var int number of seconds each wrong otp digits is counted.
      * @since 1.2.0
      */
     public $attemptsDuration = 900;
 
     /**
-     * @var CacheInterface|array|string the cache used to count failed attempts.
+     * @var CacheInterface|array|string the cache used to count failed attempts. Its `add()` should be atomic
+     * (memcached, redis, db), otherwise parallel requests can exceed [[maxAttempts]].
      * @since 1.2.0
      */
     public $cache = 'cache';
@@ -330,19 +331,17 @@ class Behavior extends BaseBehavior
             return false;
         }
 
-        if ($this->isAttemptsExceeded($identity)) {
+        if (!$this->registerAttempt($identity)) {
             $this->removeIdentityLoggedIn();
 
             return false;
         }
 
         if ($this->getOtp()->validate($secretKey, $otp)) {
-            $this->resetFailedAttempts($identity);
+            $this->resetAttempts($identity);
 
             return true;
         }
-
-        $this->registerFailedAttempt($identity);
 
         if ($this->isAttemptsExceeded($identity)) {
             $this->removeIdentityLoggedIn();
@@ -361,40 +360,63 @@ class Behavior extends BaseBehavior
      */
     public function isAttemptsExceeded(IdentityInterface $identity)
     {
-        return $this->maxAttempts > 0
-            && (int)$this->getCache()->get($this->getAttemptsCacheKey($identity)) >= $this->maxAttempts;
+        if ($this->maxAttempts <= 0) {
+            return false;
+        }
+
+        for ($slot = 0; $slot < $this->maxAttempts; $slot++) {
+            if (!$this->getCache()->exists($this->getAttemptCacheKey($identity, $slot))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Takes a free attempt slot before an otp is validated, so parallel requests can't exceed [[maxAttempts]].
+     *
+     * @param IdentityInterface $identity
+     * @return bool false if all slots are taken
+     * @throws \yii\base\InvalidConfigException
+     * @since 1.2.1
+     */
+    protected function registerAttempt(IdentityInterface $identity)
+    {
+        if ($this->maxAttempts <= 0) {
+            return true;
+        }
+
+        for ($slot = 0; $slot < $this->maxAttempts; $slot++) {
+            if ($this->getCache()->add($this->getAttemptCacheKey($identity, $slot), 1, $this->attemptsDuration)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
      * @param IdentityInterface $identity
      * @throws \yii\base\InvalidConfigException
+     * @since 1.2.1
      */
-    protected function registerFailedAttempt(IdentityInterface $identity)
+    protected function resetAttempts(IdentityInterface $identity)
     {
-        if ($this->maxAttempts > 0) {
-            $key = $this->getAttemptsCacheKey($identity);
-            $this->getCache()->set($key, (int)$this->getCache()->get($key) + 1, $this->attemptsDuration);
+        for ($slot = 0; $slot < $this->maxAttempts; $slot++) {
+            $this->getCache()->delete($this->getAttemptCacheKey($identity, $slot));
         }
     }
 
     /**
      * @param IdentityInterface $identity
-     * @throws \yii\base\InvalidConfigException
-     */
-    protected function resetFailedAttempts(IdentityInterface $identity)
-    {
-        if ($this->maxAttempts > 0) {
-            $this->getCache()->delete($this->getAttemptsCacheKey($identity));
-        }
-    }
-
-    /**
-     * @param IdentityInterface $identity
+     * @param int $slot
      * @return array
+     * @since 1.2.1
      */
-    protected function getAttemptsCacheKey(IdentityInterface $identity)
+    protected function getAttemptCacheKey(IdentityInterface $identity, $slot)
     {
-        return [__CLASS__, 'failedAttempts', $this->mfaParam, (string)$identity->getId()];
+        return [__CLASS__, 'attempt', $this->mfaParam, (string)$identity->getId(), $slot];
     }
 
     /**
